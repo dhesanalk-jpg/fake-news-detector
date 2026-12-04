@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TruthLens — Fake News Detector</title>
+  <meta name="description" content="Paste a headline, article or link. TruthLens exposes manipulation tactics, matches known hoaxes and sends you to the correct sources." />
+  <meta name="theme-color" content="#07070d" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b5cf6'/%3E%3Cstop offset='1' stop-color='%2306b6d4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='27' cy='27' r='17' fill='none' stroke='url(%23g)' stroke-width='7'/%3E%3Cpath d='M40 40l14 14' stroke='url(%23g)' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <div class="bg" aria-hidden="true">
+    <div class="orb orb-1"></div><div class="orb orb-2"></div><div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <header class="topbar">
+    <a href="#analyze" class="brand" aria-label="TruthLens home">
+      <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
+        <circle cx="27" cy="27" r="17" fill="none" stroke="url(#lg)" stroke-width="6"/>
+        <path d="M19 27l6 6 11-12" fill="none" stroke="url(#lg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M40 40l14 14" stroke="url(#lg)" stroke-width="7" stroke-linecap="round"/>
+      </svg>
+      <span>Truth<b>Lens</b></span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="#analyze" data-view="analyze" class="nav-link active"><span class="nav-ico">🔬</span><span>Analyze</span></a>
+      <a href="#quiz" data-view="quiz" class="nav-link"><span class="nav-ico">🎮</span><span>Fake or Fact</span></a>
+      <a href="#history" data-view="history" class="nav-link"><span class="nav-ico">🕘</span><span>History</span><span class="badge" id="historyCount" hidden>0</span></a>
+      <a href="#toolkit" data-view="toolkit" class="nav-link"><span class="nav-ico">🧰</span><span>Toolkit</span></a>
+    </nav>
+    <div class="top-actions">
+      <span class="pill" id="aiStatus" title="AI Deep Verify status"><span class="dot"></span><span class="pill-text">Checking AI…</span></span>
+      <button class="icon-btn" id="shortcutsBtn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">⌨️</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ================= ANALYZE ================= -->
+    <section class="view active" id="view-analyze" aria-labelledby="heroTitle">
+      <div class="hero">
+        <p class="eyebrow"><span class="spark">✦</span> Misinformation scanner · source finder · media-literacy coach</p>
+        <h1 id="heroTitle">See through <span class="grad-text">the noise.</span></h1>
+        <p class="lede">Paste a headline, a WhatsApp forward, an article or a link. TruthLens exposes the manipulation tricks, matches known hoaxes, and sends you straight to the <em>correct</em> sources.</p>
+        <div class="hero-stats">
+          <div><b id="statChecks">0</b><span>your checks</span></div>
+          <div><b id="statHoaxes">0</b><span>known hoaxes tracked</span></div>
+          <div><b id="statTactics">0</b><span>manipulation tactics</span></div>
+          <div><b id="statCheckers">0</b><span>fact-checkers linked</span></div>
+        </div>
+      </div>
+
+      <div class="card input-card glow-border">
+        <div class="mode-tabs" role="tablist" aria-label="Input type">
+          <button role="tab" class="mode-tab active" data-mode="text" aria-selected="true">📝 Text / Headline</button>
+          <button role="tab" class="mode-tab" data-mode="url" aria-selected="false">🔗 Link</button>
+          <button role="tab" class="mode-tab" data-mode="image" aria-selected="false">🖼️ Image</button>
+        </div>
+
+        <div class="mode-panel" data-panel="text">
+          <label for="inputText" class="sr-only">News text to analyze</label>
+          <textarea id="inputText" rows="7" maxlength="12000" placeholder="Paste a headline, social-media post, forwarded message or article text…"></textarea>
+          <div class="input-meta">
+            <div class="samples">
+              <span class="muted">Try:</span>
+              <button class="chip" data-sample="fake">🚨 Viral hoax</button>
+              <button class="chip" data-sample="real">📰 Wire report</button>
+              <button class="chip" data-sample="mixed">🌊 Mixed bag</button>
+              <button class="chip" id="pasteBtn">📋 Paste</button>
+            </div>
+            <span class="muted small" id="charCount">0 / 12,000</span>
+          </div>
+        </div>
+
+        <div class="mode-panel" data-panel="url" hidden>
+          <label for="inputUrl" class="sr-only">Article link</label>
+          <div class="url-row">
+            <span class="url-ico">🔗</span>
+            <input id="inputUrl" type="url" placeholder="https://example.com/news/story" autocomplete="off" />
+          </div>
+          <label for="inputUrlText" class="small muted block-label">Optional — paste the article text too for a full language scan:</label>
+          <textarea id="inputUrlText" rows="4" maxlength="12000" placeholder="(optional) article text…"></textarea>
+        </div>
+
+        <div class="mode-panel" data-panel="image" hidden>
+          <label for="inputImage" class="sr-only">Image link</label>
+          <div class="url-row">
+            <span class="url-ico">🖼️</span>
+            <input id="inputImage" type="url" placeholder="Paste a direct image link (right-click an image → Copy image address)" autocomplete="off" />
+          </div>
+          <p class="small muted">Photos are often real but taken from a different time or place. A reverse image search shows where a picture first appeared.</p>
+          <div class="image-tools" id="imageTools"></div>
+        </div>
+
+        <div class="action-row">
+          <label class="switch" id="deepToggleWrap" title="Uses Claude with live web search to check claims and cite correct sources">
+            <input type="checkbox" id="deepToggle" />
+            <span class="slider"></span>
+            <span class="switch-label">✨ AI Deep Verify <small class="muted" id="deepHint">(live web search)</small></span>
+          </label>
+          <button class="btn btn-primary" id="analyzeBtn">
+            <span class="btn-shine"></span>
+            <span>Scan for fake news</span>
+            <kbd>Ctrl ↵</kbd>
+          </button>
+        </div>
+      </div>
+
+      <!-- scanning animation -->
+      <div class="scanner" id="scanner" hidden aria-live="polite">
+        <div class="scan-visual"><div class="scan-ring"></div><div class="scan-ring r2"></div><div class="scan-core">🔍</div></div>
+        <ol class="scan-steps" id="scanSteps">
+          <li>Parsing language & structure</li>
+          <li>Detecting manipulation tactics</li>
+          <li>Matching known hoaxes</li>
+          <li>Checking source reputation</li>
+          <li>Tracing authoritative sources</li>
+        </ol>
+      </div>
+
+      <div id="results" class="results" hidden aria-live="polite"></div>
+    </section>
+
+    <!-- ================= QUIZ ================= -->
+    <section class="view" id="view-quiz" aria-labelledby="quizTitle">
+      <div class="section-head">
+        <h2 id="quizTitle">Fake <span class="grad-text">or</span> Fact?</h2>
+        <p class="lede">Train your misinformation radar. Every headline below is either a real fact or a well-known hoax. Build a streak, earn XP and level up.</p>
+      </div>
+      <div class="quiz-hud card">
+        <div class="hud-item"><span class="hud-label">Level</span><b id="qLevel">Rookie</b></div>
+        <div class="hud-item"><span class="hud-label">XP</span><b id="qXp">0</b></div>
+        <div class="hud-item"><span class="hud-label">Streak</span><b id="qStreak">0 🔥</b></div>
+        <div class="hud-item"><span class="hud-label">Best</span><b id="qBest">0</b></div>
+        <div class="hud-item grow"><span class="hud-label">Round progress</span><div class="progress"><div id="qProgress"></div></div></div>
+      </div>
+      <div class="quiz-stage">
+        <div class="quiz-card card glow-border" id="quizCard">
+          <span class="quiz-num" id="qNum">1 / 10</span>
+          <p class="quiz-text" id="qText">…</p>
+          <div class="quiz-actions">
+            <button class="btn btn-fake" data-answer="fake">🚫 Fake <kbd>F</kbd></button>
+            <button class="btn btn-real" data-answer="real">✅ Fact <kbd>R</kbd></button>
+          </div>
+          <div class="quiz-reveal" id="qReveal" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= HISTORY ================= -->
+    <section class="view" id="view-history" aria-labelledby="historyTitle">
+      <div class="section-head row">
+        <div>
+          <h2 id="historyTitle">Your <span class="grad-text">history</span></h2>
+          <p class="lede">Stored only in this browser. Nothing is uploaded.</p>
+        </div>
+        <div class="history-tools">
+          <input id="historySearch" type="search" placeholder="Search checks…" aria-label="Search history" />
+          <button class="btn btn-ghost" id="historyClear">🗑️ Clear</button>
+        </div>
+      </div>
+      <div class="history-summary" id="historySummary"></div>
+      <div class="history-list" id="historyList"></div>
+    </section>
+
+    <!-- ================= TOOLKIT ================= -->
+    <section class="view" id="view-toolkit" aria-labelledby="toolkitTitle">
+      <div class="section-head">
+        <h2 id="toolkitTitle">Verification <span class="grad-text">toolkit</span></h2>
+        <p class="lede">Tools and habits professional fact-checkers use — now in your pocket.</p>
+      </div>
+      <div class="toolkit-grid">
+        <article class="card tool-card">
+          <h3>⚡ One-click checker bookmarklet</h3>
+          <p>Drag this button to your bookmarks bar. On any website, select some text and click it — TruthLens opens with the text and the page link already filled in.</p>
+          <a class="btn btn-primary bookmarklet" id="bookmarklet" href="#" title="Drag me to your bookmarks bar">🔍 Check with TruthLens</a>
+          <p class="small muted">Tip: on mobile, share the page to your browser and paste the text instead.</p>
+        </article>
+        <article class="card tool-card">
+          <h3>🧭 The SIFT method</h3>
+          <ol class="sift">
+            <li><b>S</b>top — notice your emotional reaction before sharing.</li>
+            <li><b>I</b>nvestigate the source — who is behind it and what's their track record?</li>
+            <li><b>F</b>ind better coverage — do trusted outlets report the same thing?</li>
+            <li><b>T</b>race claims to the original — the study, the video, the full quote.</li>
+          </ol>
+        </article>
+        <article class="card tool-card">
+          <h3>↔️ Read laterally</h3>
+          <p>Fact-checkers don't stay on a suspicious page to judge it. They open new tabs and look up what <em>others</em> say about the site and claim. Search the site's name plus “reliability”, or check its Wikipedia page.</p>
+          <div class="lateral">
+            <input id="lateralInput" placeholder="Site or person name…" aria-label="Site or person for lateral reading" />
+            <button class="btn btn-ghost" id="lateralBtn">Look it up</button>
+          </div>
+        </article>
+        <article class="card tool-card">
+          <h3>🖼️ Image & video checks</h3>
+          <ul class="tips">
+            <li>Reverse-search key frames to find the original upload date.</li>
+            <li>Look for mismatched shadows, warped text, extra fingers — signs of AI generation.</li>
+            <li>Check weather, signage and language against the claimed location.</li>
+            <li>Old disaster photos often resurface during new disasters.</li>
+          </ul>
+          <button class="btn btn-ghost" data-goto-mode="image">Open image checker →</button>
+        </article>
+        <article class="card tool-card">
+          <h3>🧠 Know your biases</h3>
+          <ul class="tips">
+            <li><b>Confirmation bias:</b> we believe what we already agree with — be extra careful with those stories.</li>
+            <li><b>Illusory truth:</b> repetition makes claims feel true. Seeing it 10 times isn't evidence.</li>
+            <li><b>Emotion first:</b> anger and fear make us share faster and think less.</li>
+          </ul>
+        </article>
+        <article class="card tool-card">
+          <h3>⌨️ Keyboard shortcuts</h3>
+          <dl class="shortcuts">
+            <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Run scan</dd>
+            <dt><kbd>/</kbd></dt><dd>Focus input</dd>
+            <dt><kbd>Alt</kbd>+<kbd>1-4</kbd></dt><dd>Switch section</dd>
+            <dt><kbd>F</kbd> / <kbd>R</kbd></dt><dd>Quiz: Fake / Fact</dd>
+            <dt><kbd>?</kbd></dt><dd>Show shortcuts</dd>
+          </dl>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p><b>How to read the score:</b> TruthLens measures <em>how</em> something is written — manipulation tactics, sourcing and known hoaxes. A text can be well-written and still wrong, or clumsy and still true. Always confirm important claims with the linked sources.</p>
+    <p class="muted small">Built for media literacy · Your checks stay in your browser · AI Deep Verify sends text to the server only when you switch it on.</p>
+  </footer>
+
+  <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box card">
+      <button class="icon-btn modal-close" data-close aria-label="Close">✕</button>
+      <h3 id="modalTitle"></h3>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
