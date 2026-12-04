@@ -57,10 +57,22 @@ API keys stay on the server. The browser never sees them.
 
 You can also host `public/` alone as a static site (for example on GitHub Pages). Everything works there except the two optional live features.
 
+## Deploy to Vercel
+
+The repo is ready for Vercel: `public/` is served as the static site, and `api/` holds serverless functions (`/api/health`, `/api/verify`, `/api/factcheck`) that share their logic with the local server through `lib/core.js`.
+
+1. On https://vercel.com, choose **Add New → Project** and import this GitHub repository.
+2. Leave the build settings as they are (`vercel.json` sets them).
+3. Under **Environment Variables**, add `GEMINI_API_KEY`. You can also add `GEMINI_MODEL`, `ANTHROPIC_API_KEY`, `AI_PROVIDER` or `GOOGLE_FACTCHECK_API_KEY`.
+4. Click **Deploy**. After you change an environment variable, redeploy so the change takes effect.
+
 ## Project structure
 
 ```
-server.js            Express server: static files + /api/verify (Gemini or Claude) + /api/factcheck (Google)
+server.js            Local Express server (static files + API)
+lib/core.js          Shared API logic: AI Deep Verify (Gemini or Claude) and fact-check lookup
+api/*.js             Vercel serverless functions (wrap lib/core.js)
+vercel.json          Vercel settings
 public/index.html    App shell
 public/css/styles.css
 public/js/data.js    Lexicons, source-reputation lists, topic authorities, hoaxes, quiz
