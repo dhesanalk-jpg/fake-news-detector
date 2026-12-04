@@ -147,7 +147,7 @@ function renderResults(r) {
   if (state.server.ai && !$("#deepToggle").checked) {
     $("#aiSlot").innerHTML = `<div class="card ai-card"><div class="card-title"><div class="ai-head"><span class="ai-badge">AI</span><h3>Want a second opinion?</h3></div>
       <button class="btn btn-primary btn-sm" id="aiRunBtn">✨ Run AI Deep Verify</button></div>
-      <p class="muted">Claude searches the web live, checks each claim against primary sources and tells you what the correct information is — with citations.</p></div>`;
+      <p class="muted">${esc(state.server.provider || "The AI")} searches the web live, checks each claim against primary sources and tells you what the correct information is — with citations.</p></div>`;
     $("#aiRunBtn").addEventListener("click", () => runDeepVerify(r));
   }
 }
@@ -458,7 +458,7 @@ function linkList(items) {
 function aiCard(d) {
   const best = (d.best_sources || []).filter((s) => safeUrl(s.url));
   return `<div class="card ai-card glow-border">
-    <div class="card-title"><div class="ai-head"><span class="ai-badge">AI Deep Verify</span><h3>${esc(d.headline || "Verification result")}</h3></div>
+    <div class="card-title"><div class="ai-head"><span class="ai-badge">AI Deep Verify${d.provider ? ` · ${esc(d.provider === "gemini" ? "Gemini" : "Claude")}` : ""}</span><h3>${esc(d.headline || "Verification result")}</h3></div>
       <div>${rating(d.verdict)} <span class="sub">confidence ${Number(d.confidence) || 0}%</span></div></div>
     <p>${esc(d.summary)}</p>
     ${d.correct_information ? `<div class="truth-box"><h4>✔ The correct information</h4><p style="margin:0">${esc(d.correct_information)}</p></div>` : ""}
@@ -742,7 +742,7 @@ async function checkServer() {
   } catch { state.server = { ai: false, factcheck: false }; }
   pill.classList.add(state.server.ai ? "on" : "off");
   $(".pill-text", pill).textContent = state.server.ai ? "AI Deep Verify online" : "Offline mode";
-  pill.title = state.server.ai ? "AI Deep Verify is available" : "Running locally: all detection works, AI Deep Verify needs the server's API key";
+  pill.title = state.server.ai ? `AI Deep Verify is available (${state.server.provider})` : "Running locally: all detection works, AI Deep Verify needs the server's API key";
   const wrap = $("#deepToggleWrap");
   if (!state.server.ai) {
     wrap.classList.add("disabled");
@@ -750,6 +750,7 @@ async function checkServer() {
     $("#deepHint").textContent = "(needs server API key)";
   } else {
     $("#deepToggle").checked = store.get("truthlens.deep", false);
+    $("#deepHint").textContent = `(${state.server.provider} + live web search)`;
   }
 }
 

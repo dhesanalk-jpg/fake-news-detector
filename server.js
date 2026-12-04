@@ -1,5 +1,6 @@
 // TruthLens server: serves the static frontend and two optional APIs.
-//   POST /api/verify     -> AI Deep Verify (Claude + live web search). Needs ANTHROPIC_API_KEY.
+//   POST /api/verify     -> AI Deep Verify with live web search. Uses Gemini (GEMINI_API_KEY, free tier)
+//                           or Claude (ANTHROPIC_API_KEY); set AI_PROVIDER=gemini|claude to choose when both are set.
 //   GET  /api/factcheck  -> Published fact-checks (Google Fact Check Tools). Needs GOOGLE_FACTCHECK_API_KEY.
 // The core detector runs entirely in the browser, so the site still works without either key.
 
@@ -14,14 +15,24 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const hasClaude = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+const geminiModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const factcheckKey = process.env.GOOGLE_FACTCHECK_API_KEY || "";
 const client = hasClaude ? new Anthropic() : null;
+
+// Which AI provider runs Deep Verify: explicit AI_PROVIDER wins, else whichever key is set (Gemini first: it has a free tier).
+const wanted = (process.env.AI_PROVIDER || "").toLowerCase();
+const provider =
+  wanted === "claude" && hasClaude ? "claude" :
+  wanted === "gemini" && geminiKey ? "gemini" :
+  geminiKey ? "gemini" : hasClaude ? "claude" : null;
+const providerLabel = provider === "gemini" ? `Gemini (${geminiModel})` : provider === "claude" ? "Claude" : null;
 
 app.use(express.json({ limit: "200kb" }));
 app.use(express.static(path.join(here, "public"), { extensions: ["html"] }));
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, ai: hasClaude, factcheck: Boolean(factcheckKey) });
+  res.json({ ok: true, ai: Boolean(provider), provider: providerLabel, factcheck: Boolean(factcheckKey) });
 });
 
 // ---------- Simple in-memory rate limiter (per IP) ----------
@@ -67,28 +78,16 @@ function extractJson(text) {
   try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
 }
 
-app.post("/api/verify", async (req, res) => {
-  if (!client) {
-    return res.status(503).json({ error: "AI Deep Verify is not configured on this server (set ANTHROPIC_API_KEY)." });
-  }
-  if (rateLimited(req.ip)) {
-    return res.status(429).json({ error: "Too many verification requests. Please wait a minute." });
-  }
-  const text = String(req.body?.text || "").trim().slice(0, 12000);
-  const url = String(req.body?.url || "").trim().slice(0, 2000);
-  if (!text && !url) return res.status(400).json({ error: "Nothing to verify." });
+class ProviderError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
 
-  const today = new Date().toISOString().slice(0, 10);
-  const userContent =
-    `Today's date: ${today}\n` +
-    (url ? `Source URL supplied by the user: ${url}\n` : "") +
-    `\n<submitted_content>\n${text || "(no text - check the URL)"}\n</submitted_content>`;
-
+// ----- Claude: Messages API + web search server tool -----
+async function verifyWithClaude(userContent, url) {
   const messages = [{ role: "user", content: userContent }];
-  const searchedSources = new Map();
-
+  const sources = new Map();
+  let response;
   try {
-    let response;
     // A long server-tool turn may stop with pause_turn; send it back so the server continues.
     for (let i = 0; i < 4; i++) {
       response = await client.beta.messages.create({
@@ -104,50 +103,99 @@ app.post("/api/verify", async (req, res) => {
         ],
         messages,
       });
-
       for (const block of response.content) {
         if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
           for (const r of block.content) {
-            if (r.type === "web_search_result" && r.url && !searchedSources.has(r.url)) {
-              searchedSources.set(r.url, { title: r.title || r.url, url: r.url, age: r.page_age || null });
+            if (r.type === "web_search_result" && r.url && !sources.has(r.url)) {
+              sources.set(r.url, { title: r.title || r.url, url: r.url });
             }
           }
         }
       }
-
       if (response.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: response.content });
     }
+  } catch (err) {
+    if (err instanceof Anthropic.RateLimitError) throw new ProviderError(429, "The AI service is busy (rate limited). Try again shortly.");
+    if (err instanceof Anthropic.AuthenticationError) throw new ProviderError(500, "The server's Anthropic API key is invalid.");
+    if (err instanceof Anthropic.APIStatusError) throw new ProviderError(502, `AI service error (${err.status}).`);
+    if (err instanceof Anthropic.APIConnectionError) throw new ProviderError(502, "Could not reach the AI service.");
+    throw err;
+  }
+  if (response.stop_reason === "refusal") throw new ProviderError(422, "The AI declined to analyse this content.");
+  const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return { text, sources: [...sources.values()], model: response.model };
+}
 
-    if (response.stop_reason === "refusal") {
-      return res.status(422).json({
-        error: "The AI declined to analyse this content.",
-        detail: response.stop_details?.explanation || null,
-      });
-    }
+// ----- Gemini: generateContent + Google Search grounding (free tier available) -----
+async function verifyWithGemini(userContent) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts: [{ text: userContent }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 8192 },
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch {
+    throw new ProviderError(502, "Could not reach the Gemini API.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || "";
+    console.error("Gemini API error", res.status, msg);
+    if (res.status === 429) throw new ProviderError(429, "Gemini free-tier limit reached. Wait a minute (or until tomorrow for the daily limit) and try again.");
+    if (res.status === 400 && /api key/i.test(msg)) throw new ProviderError(500, "The server's Gemini API key is invalid.");
+    if (res.status === 403) throw new ProviderError(500, "The Gemini API key is not allowed to use this API. Check the key in Google AI Studio.");
+    if (res.status === 404) throw new ProviderError(500, `Gemini model "${geminiModel}" was not found. Set GEMINI_MODEL in .env to a current model name.`);
+    throw new ProviderError(502, `Gemini error (${res.status}).`);
+  }
+  const cand = data.candidates?.[0];
+  if (!cand) throw new ProviderError(422, "Gemini declined to analyse this content.");
+  const text = (cand.content?.parts || []).map((p) => p.text || "").join("");
+  const sources = new Map();
+  for (const chunk of cand.groundingMetadata?.groundingChunks || []) {
+    const w = chunk.web;
+    if (w?.uri && !sources.has(w.uri)) sources.set(w.uri, { title: w.title || w.uri, url: w.uri });
+  }
+  return { text, sources: [...sources.values()], model: geminiModel };
+}
 
-    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    const result = extractJson(text);
+app.post("/api/verify", async (req, res) => {
+  if (!provider) {
+    return res.status(503).json({ error: "AI Deep Verify is not configured on this server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
+  }
+  if (rateLimited(req.ip)) {
+    return res.status(429).json({ error: "Too many verification requests. Please wait a minute." });
+  }
+  const text = String(req.body?.text || "").trim().slice(0, 12000);
+  const url = String(req.body?.url || "").trim().slice(0, 2000);
+  if (!text && !url) return res.status(400).json({ error: "Nothing to verify." });
+
+  const today = new Date().toISOString().slice(0, 10);
+  const userContent =
+    `Today's date: ${today}\n` +
+    (url ? `Source URL supplied by the user: ${url}\n` : "") +
+    `\n<submitted_content>\n${text || "(no text - check the URL)"}\n</submitted_content>`;
+
+  try {
+    const out = provider === "gemini" ? await verifyWithGemini(userContent) : await verifyWithClaude(userContent, url);
+    const result = extractJson(out.text);
     if (!result) {
-      return res.status(502).json({ error: "The AI response could not be parsed. Please try again.", raw: text.slice(0, 2000) });
+      return res.status(502).json({ error: "The AI response could not be parsed. Please try again." });
     }
-    result.searched_sources = [...searchedSources.values()].slice(0, 20);
-    result.model = response.model;
+    result.searched_sources = out.sources.slice(0, 20);
+    result.model = out.model;
+    result.provider = provider;
     res.json(result);
   } catch (err) {
-    if (err instanceof Anthropic.RateLimitError) {
-      return res.status(429).json({ error: "The AI service is busy (rate limited). Try again shortly." });
-    }
-    if (err instanceof Anthropic.AuthenticationError) {
-      return res.status(500).json({ error: "The server's Anthropic API key is invalid." });
-    }
-    if (err instanceof Anthropic.APIStatusError) {
-      console.error("Anthropic API error", err.status, err.message);
-      return res.status(502).json({ error: `AI service error (${err.status}).` });
-    }
-    if (err instanceof Anthropic.APIConnectionError) {
-      return res.status(502).json({ error: "Could not reach the AI service." });
-    }
+    if (err instanceof ProviderError) return res.status(err.status).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: "Unexpected server error." });
   }
@@ -188,6 +236,6 @@ app.get("/api/factcheck", async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`TruthLens running at http://localhost:${PORT}`);
-  console.log(`  AI Deep Verify: ${hasClaude ? "enabled" : "disabled (set ANTHROPIC_API_KEY)"}`);
+  console.log(`  AI Deep Verify: ${provider ? `enabled - ${providerLabel}` : "disabled (set GEMINI_API_KEY or ANTHROPIC_API_KEY)"}`);
   console.log(`  Fact-check lookup: ${factcheckKey ? "enabled" : "disabled (set GOOGLE_FACTCHECK_API_KEY)"}`);
 });

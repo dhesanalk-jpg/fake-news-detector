@@ -16,7 +16,7 @@ A dark-themed web app that checks headlines, social posts, forwarded messages, a
 - **Topic-aware authorities**: detects the topic (health, climate, space, elections, economy, science, tech, conflict, disasters, food) and links to the right official bodies, such as WHO, CDC, IPCC, NASA, IMF, USGS and FDA.
 - **One-click searches on 10 fact-checkers**, including Google Fact Check Explorer, Snopes, PolitiFact, Reuters, AP, AFP, Full Fact, BOOM and Alt News. You can edit the search terms.
 - **Claim extractor**: pulls out the specific claims worth checking and links each one to fact-checks, news and research.
-- ✨ **AI Deep Verify** (optional): Claude searches the web live, rates each claim, writes out **the correct information**, and cites the best sources.
+- ✨ **AI Deep Verify** (optional): Gemini (free tier) or Claude searches the web live, rates each claim, writes out **the correct information**, and cites the best sources.
 - 📚 **Published fact-checks** (optional): live results from the Google Fact Check Tools API.
 
 ### Features most detectors don't have
@@ -47,7 +47,10 @@ Detection works without any keys. To turn on the optional live features, copy `.
 
 | Variable | Enables |
 |---|---|
-| `ANTHROPIC_API_KEY` | ✨ AI Deep Verify (Claude Opus 5.5 with web search). Get a key at https://platform.claude.com |
+| `GEMINI_API_KEY` | ✨ AI Deep Verify using Gemini with Google Search grounding. **Free tier**: get a key at https://aistudio.google.com → Get API key |
+| `GEMINI_MODEL` | Optional. The Gemini model to use (default `gemini-2.5-flash`). Change it if Google retires that model |
+| `ANTHROPIC_API_KEY` | ✨ AI Deep Verify using Claude Opus 5.5 with web search (paid). Get a key at https://platform.claude.com |
+| `AI_PROVIDER` | Optional. `gemini` or `claude`, to choose when both keys are set (Gemini is used by default) |
 | `GOOGLE_FACTCHECK_API_KEY` | 📚 Published fact-check lookup ([Google Fact Check Tools API](https://developers.google.com/fact-check/tools/api)) |
 
 API keys stay on the server. The browser never sees them.
@@ -57,7 +60,7 @@ You can also host `public/` alone as a static site (for example on GitHub Pages)
 ## Project structure
 
 ```
-server.js            Express server: static files + /api/verify (Claude) + /api/factcheck (Google)
+server.js            Express server: static files + /api/verify (Gemini or Claude) + /api/factcheck (Google)
 public/index.html    App shell
 public/css/styles.css
 public/js/data.js    Lexicons, source-reputation lists, topic authorities, hoaxes, quiz
