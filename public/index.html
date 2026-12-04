@@ -33,6 +33,7 @@
     <nav class="nav" aria-label="Main">
       <a href="#analyze" data-view="analyze" class="nav-link active"><span class="nav-ico">🔬</span><span>Analyze</span></a>
       <a href="#quiz" data-view="quiz" class="nav-link"><span class="nav-ico">🎮</span><span>Fake or Fact</span></a>
+      <a href="#trending" data-view="trending" class="nav-link" id="navTrending" hidden><span class="nav-ico">🔥</span><span>Trending</span></a>
       <a href="#history" data-view="history" class="nav-link"><span class="nav-ico">🕘</span><span>History</span><span class="badge" id="historyCount" hidden>0</span></a>
       <a href="#toolkit" data-view="toolkit" class="nav-link"><span class="nav-ico">🧰</span><span>Toolkit</span></a>
     </nav>
@@ -154,6 +155,28 @@
       </div>
     </section>
 
+    <!-- ================= TRENDING ================= -->
+    <section class="view" id="view-trending" aria-labelledby="trendingTitle">
+      <div class="section-head row">
+        <div>
+          <h2 id="trendingTitle">Community <span class="grad-text">radar</span></h2>
+          <p class="lede">What people are checking right now, and what they've reported as misinformation. Click any item to scan it.</p>
+        </div>
+        <div class="history-tools">
+          <button class="btn btn-ghost" id="trendingRefresh">↻ Refresh</button>
+        </div>
+      </div>
+      <div id="trendingBody"></div>
+      <div class="card privacy-card">
+        <label class="switch">
+          <input type="checkbox" id="contributeToggle" checked />
+          <span class="slider"></span>
+          <span class="switch-label">Count my scans in the anonymous community stats</span>
+        </label>
+        <p class="small muted">Scans are stored without names or IP addresses (only a one-way anonymous ID, used to count different people). A claim only shows on this page after several different people have checked it, so a private message you scan is never shown publicly.</p>
+      </div>
+    </section>
+
     <!-- ================= HISTORY ================= -->
     <section class="view" id="view-history" aria-labelledby="historyTitle">
       <div class="section-head row">
@@ -223,7 +246,7 @@
           <dl class="shortcuts">
             <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Run scan</dd>
             <dt><kbd>/</kbd></dt><dd>Focus input</dd>
-            <dt><kbd>Alt</kbd>+<kbd>1-4</kbd></dt><dd>Switch section</dd>
+            <dt><kbd>Alt</kbd>+<kbd>1-5</kbd></dt><dd>Switch section</dd>
             <dt><kbd>F</kbd> / <kbd>R</kbd></dt><dd>Quiz: Fake / Fact</dd>
             <dt><kbd>?</kbd></dt><dd>Show shortcuts</dd>
           </dl>
@@ -234,7 +257,7 @@
 
   <footer class="footer">
     <p><b>How to read the score:</b> TruthLens measures <em>how</em> something is written — manipulation tactics, sourcing and known hoaxes. A text can be well-written and still wrong, or clumsy and still true. Always confirm important claims with the linked sources.</p>
-    <p class="muted small">Built for media literacy · Your checks stay in your browser · AI Deep Verify sends text to the server only when you switch it on.</p>
+    <p class="muted small">Built for media literacy · Your history stays in your browser · Anonymous community stats can be switched off on the Trending page.</p>
   </footer>
 
   <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">

@@ -11,16 +11,19 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
 };
 
-const state = { mode: "text", server: { ai: false, factcheck: false }, last: null, ai: null };
+const state = { mode: "text", server: { ai: false, factcheck: false, db: false }, last: null, ai: null, community: null, shared: null };
+let serverReady = Promise.resolve();
 
 // ======================================================================
 // Navigation
 // ======================================================================
+const VIEWS = ["analyze", "quiz", "trending", "history", "toolkit"];
 function showView(name) {
-  if (!["analyze", "quiz", "history", "toolkit"].includes(name)) name = "analyze";
+  if (!VIEWS.includes(name)) name = "analyze";
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   $$(".nav-link").forEach((a) => a.classList.toggle("active", a.dataset.view === name));
   if (name === "history") renderHistory();
+  if (name === "trending") renderTrending();
   if (name === "quiz" && !quiz.current) nextQuestion();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -40,6 +43,7 @@ function handleHash() {
     runAnalysis();
     return;
   }
+  if (hash.startsWith("r=")) return openSharedReport(new URLSearchParams(hash).get("r"));
   showView(hash || "analyze");
 }
 
@@ -71,7 +75,7 @@ function currentInput() {
 // ======================================================================
 // Analysis flow
 // ======================================================================
-async function runAnalysis() {
+async function runAnalysis(opts = {}) {
   if (state.mode === "image") return renderImageTools(true);
   const raw = currentInput();
   if (!raw) {
@@ -82,17 +86,22 @@ async function runAnalysis() {
   const btn = $("#analyzeBtn");
   btn.disabled = true;
   $("#results").hidden = true;
-  await playScanner();
+  await Promise.all([playScanner(), serverReady]);
   const result = analyze(raw);
   state.last = result;
   state.ai = null;
+  state.community = null;
+  state.shared = opts.shared || null;
   renderResults(result);
   saveHistory(result);
+  if (opts.shared) renderSharedBanner(opts.shared);
+  else if (state.server.db) logCommunity(result);
   btn.disabled = false;
   $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
 
   if (state.server.factcheck && result.query) loadFactChecks(result.query);
-  if ($("#deepToggle").checked && state.server.ai) runDeepVerify(result);
+  if (opts.shared?.ai) { state.ai = opts.shared.ai; $("#aiSlot").innerHTML = aiCard(opts.shared.ai); bindAiCard(result); }
+  else if ($("#deepToggle").checked && state.server.ai) runDeepVerify(result);
 }
 
 async function playScanner() {
@@ -121,6 +130,7 @@ function renderResults(r) {
   const hasText = Boolean(r.text);
   el.innerHTML = hasText ? `
     ${verdictCard(r, tone)}
+    <div id="communitySlot"></div>
     ${r.hoaxes.length ? hoaxCard(r) : ""}
     <div class="grid-2">${reasonsCard(r)}${radarCard(r)}</div>
     ${xrayCard(r)}
@@ -131,6 +141,7 @@ function renderResults(r) {
     ${checklistCard()}
   ` : `
     ${verdictCard(r, tone)}
+    <div id="communitySlot"></div>
     <div class="grid-2-even">${reasonsCard(r)}${domainCard(r)}</div>
     ${sourcesCard(r)}
     <div id="aiSlot"></div>
@@ -176,6 +187,8 @@ function verdictCard(r, tone) {
         <button class="btn btn-ghost btn-sm" data-act="reply">💬 Reply kit</button>
         <button class="btn btn-ghost btn-sm" data-act="copy">📋 Copy report</button>
         <button class="btn btn-ghost btn-sm" data-act="download">⬇️ Download</button>
+        ${state.server.db ? `<button class="btn btn-ghost btn-sm" data-act="share">🔗 Share link</button>
+        <button class="btn btn-ghost btn-sm" data-act="flag">🚩 Report</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-act="new">↺ New scan</button>
       </div>
     </div>
@@ -349,6 +362,8 @@ function bindResultEvents(r) {
     if (act === "reply") openReplyKit(r);
     if (act === "copy") copyText(reportText(r), "Report copied 📋");
     if (act === "download") download(`truthlens-report-${Date.now()}.md`, reportText(r));
+    if (act === "share") shareReport(r);
+    if (act === "flag") openFlagDialog(r);
     if (act === "new") { $("#results").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); (state.mode === "url" ? $("#inputUrl") : $("#inputText")).focus(); }
   });
   $$("[data-legend]", el).forEach((b) => b.addEventListener("click", () => {
@@ -413,7 +428,7 @@ async function loadFactChecks(query) {
 // ======================================================================
 // AI Deep Verify (server)
 // ======================================================================
-async function runDeepVerify(r) {
+async function runDeepVerify(r, fresh = false) {
   const slot = $("#aiSlot");
   if (!slot) return;
   slot.innerHTML = `<div class="card ai-card glow-border">
@@ -431,14 +446,15 @@ async function runDeepVerify(r) {
   try {
     const res = await fetch("/api/verify", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: r.text, url: r.url }),
+      body: JSON.stringify({ text: r.text, url: r.url, fresh }),
     });
     const data = await res.json().catch(() => ({ error: "Bad response from server." }));
     clearInterval(timer);
     if (!res.ok) throw new Error(data.error || "Verification failed.");
     state.ai = data;
     slot.innerHTML = aiCard(data);
-    toast("AI verification complete ✨");
+    bindAiCard(r);
+    toast(data.cached ? "⚡ Instant answer from the community cache" : "AI verification complete ✨");
     const hist = store.get("truthlens.history", []);
     if (hist[0] && hist[0].text === (r.text || r.url)) { hist[0].ai = data.verdict; store.set("truthlens.history", hist); }
   } catch (err) {
@@ -455,6 +471,10 @@ function linkList(items) {
   return (items || []).map((s) => { const u = safeUrl(s.url); return u ? `<a class="src" href="${esc(u)}" target="_blank" rel="noopener noreferrer">↗ ${esc(s.title || new URL(u).hostname)}</a>` : ""; }).join("");
 }
 
+function bindAiCard(r) {
+  $("[data-ai-fresh]")?.addEventListener("click", () => runDeepVerify(r, true));
+}
+
 function aiCard(d) {
   const best = (d.best_sources || []).filter((s) => safeUrl(s.url));
   return `<div class="card ai-card glow-border">
@@ -467,6 +487,7 @@ function aiCard(d) {
       ${best.map((s) => sourceLink(s.title || new URL(s.url).hostname, safeUrl(s.url), s.why || new URL(s.url).hostname, "📌")).join("")}</div></div>` : ""}
     ${(d.red_flags || []).length ? `<p class="small muted" style="margin-top:14px"><b>Red flags noted:</b> ${d.red_flags.map(esc).join(" · ")}</p>` : ""}
     ${(d.searched_sources || []).length ? `<details><summary>All ${d.searched_sources.length} pages the AI looked at</summary>${linkList(d.searched_sources)}</details>` : ""}
+    ${d.cached ? `<p class="small muted" style="margin-top:12px">⚡ Instant result: this exact text was verified on ${esc(new Date(d.checked_at).toLocaleDateString())}, so no AI quota was used. <button class="chip" data-ai-fresh>Re-check now</button></p>` : ""}
     <p class="small muted" style="margin-top:12px">AI can make mistakes. Open the sources and judge for yourself.</p>
   </div>`;
 }
@@ -733,13 +754,18 @@ function openModal(title, html) {
 }
 function closeModal() { $("#modal").hidden = true; lastFocus?.focus?.(); }
 
-async function checkServer() {
+function checkServer() {
+  serverReady = checkServerInner();
+  return serverReady;
+}
+async function checkServerInner() {
   const pill = $("#aiStatus");
   try {
     const res = await fetch("/api/health", { cache: "no-store" });
     if (!res.ok) throw new Error();
     state.server = await res.json();
-  } catch { state.server = { ai: false, factcheck: false }; }
+  } catch { state.server = { ai: false, factcheck: false, db: false }; }
+  $("#navTrending").hidden = !state.server.db;
   pill.classList.add(state.server.ai ? "on" : "off");
   $(".pill-text", pill).textContent = state.server.ai ? "AI Deep Verify online" : "Offline mode";
   pill.title = state.server.ai ? `AI Deep Verify is available (${state.server.provider})` : "Running locally: all detection works, AI Deep Verify needs the server's API key";
@@ -751,6 +777,144 @@ async function checkServer() {
   } else {
     $("#deepToggle").checked = store.get("truthlens.deep", false);
     $("#deepHint").textContent = `(${state.server.provider} + live web search)`;
+  }
+}
+
+// ======================================================================
+// Community features (need the server's database)
+// ======================================================================
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({ error: "Bad response from server." }));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+const postJson = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function logCommunity(r) {
+  try {
+    const info = await postJson("/api/checks", {
+      text: r.text || r.url, score: r.score, verdictKey: r.verdict.key, verdict: r.verdict.label,
+      topic: r.topics[0]?.id || null, hoax: r.hoaxes.length > 0, contribute: store.get("truthlens.contribute", true),
+    });
+    state.community = info;
+    renderCommunity(info);
+  } catch { /* community data is a bonus; ignore failures */ }
+}
+
+const REASON_LABEL = { false: "false", misleading: "misleading", scam: "a scam", "manipulated-media": "manipulated media", "satire-as-news": "satire shared as news", other: "misinformation" };
+
+function renderCommunity(info) {
+  const slot = $("#communitySlot");
+  if (!slot || (!info.timesChecked && !info.flags)) return;
+  const reason = info.flagReasons?.[0] ? REASON_LABEL[info.flagReasons[0].reason] || "misinformation" : "";
+  const strong = info.flags >= 3;
+  slot.innerHTML = `<div class="card community-card ${strong ? "flagged" : ""}">
+    <span class="community-ico">${info.flags ? "🚩" : "👥"}</span>
+    <div><b>${info.flags ? `Reported as ${esc(reason)} by ${info.flags} ${info.flags === 1 ? "person" : "people"}` : `${info.people} ${info.people === 1 ? "person has" : "people have"} checked this before`}</b>
+    <span class="muted small">${info.flags && info.timesChecked ? `Checked ${info.timesChecked} times by the community. ` : ""}${strong ? "Many readers flagged this. Be very careful before sharing." : "Community signals are opinions, not proof. Use the sources below."}</span></div>
+  </div>`;
+}
+
+async function shareReport(r) {
+  try {
+    const { id } = await postJson("/api/report", { text: r.text, url: r.url, ai: state.ai });
+    const link = `${location.origin}${location.pathname}#r=${id}`;
+    openModal("🔗 Share this result", `
+      <p class="muted">Anyone with this link can see the full report: the text you checked, the score and any AI results.</p>
+      <input id="shareLink" value="${esc(link)}" readonly aria-label="Share link" />
+      <div class="verdict-actions">
+        <button class="btn btn-primary btn-sm" id="shareCopy">📋 Copy link</button>
+        <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`I fact-checked this with TruthLens: ${link}`)}">WhatsApp ↗</a>
+        ${navigator.share ? `<button class="btn btn-ghost btn-sm" id="shareNative">Share…</button>` : ""}
+      </div>`);
+    $("#shareLink").select();
+    $("#shareCopy").addEventListener("click", () => copyText(link, "Link copied 🔗"));
+    $("#shareNative")?.addEventListener("click", () => navigator.share({ title: "TruthLens report", url: link }).catch(() => {}));
+  } catch (err) { toast(`Couldn't create a link: ${err.message}`); }
+}
+
+function openFlagDialog(r) {
+  const reasons = [["false", "🚫 False information"], ["misleading", "🌀 Misleading / missing context"], ["scam", "💸 Scam or fraud"], ["manipulated-media", "🖼️ Edited / fake photo or video"], ["satire-as-news", "🎭 Satire shared as real news"], ["other", "❓ Other"]];
+  openModal("🚩 Report as misinformation", `
+    <p class="muted">Your report is anonymous. When enough people report the same message, everyone who scans it sees a warning.</p>
+    <div class="flag-options">${reasons.map(([k, l], i) => `<label class="flag-opt"><input type="radio" name="flagReason" value="${k}" ${i === 0 ? "checked" : ""}/> <span>${l}</span></label>`).join("")}</div>
+    <div class="verdict-actions"><button class="btn btn-primary btn-sm" id="flagSend">Submit report</button></div>`);
+  $("#flagSend").addEventListener("click", async () => {
+    const reason = $("input[name=flagReason]:checked").value;
+    try {
+      const info = await postJson("/api/flag", { text: r.text || r.url, reason });
+      closeModal();
+      toast("Thanks, your report was recorded 🚩");
+      state.community = info;
+      renderCommunity(info);
+    } catch (err) { toast(err.message); }
+  });
+}
+
+async function openSharedReport(id) {
+  history.replaceState(null, "", "#analyze");
+  showView("analyze");
+  try {
+    const data = await api(`/api/report?id=${encodeURIComponent(id || "")}`);
+    if (data.url && (!data.text || data.text.trim() === data.url)) { setMode("url"); $("#inputUrl").value = data.url; $("#inputUrlText").value = ""; }
+    else { setMode("text"); $("#inputText").value = data.text; updateCount(); }
+    runAnalysis({ shared: data });
+  } catch (err) { toast(err.message); }
+}
+
+function renderSharedBanner(shared) {
+  const slot = $("#communitySlot");
+  if (!slot) return;
+  slot.innerHTML = `<div class="card community-card"><span class="community-ico">📎</span><div><b>Shared report</b>
+    <span class="muted small">Checked on ${esc(new Date(shared.createdAt).toLocaleString())} · viewed ${shared.views} ${shared.views === 1 ? "time" : "times"}. ${shared.ai ? "Includes the AI Deep Verify result from that time." : ""}</span></div></div>`;
+}
+
+function checkText(text) {
+  location.hash = "analyze";
+  setMode("text");
+  $("#inputText").value = text;
+  updateCount();
+  setTimeout(runAnalysis, 60);
+}
+
+async function renderTrending() {
+  const body = $("#trendingBody");
+  if (!state.server.db) { body.innerHTML = `<div class="empty"><span class="big">🗄️</span>Community features need a database on the server.</div>`; return; }
+  body.innerHTML = `<div class="skeleton"></div><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:60%"></div>`;
+  try {
+    const d = await api("/api/trending");
+    const t = d.totals;
+    const pct = t.checks ? Math.round((t.caught / t.checks) * 100) : 0;
+    const toneVar = (score) => (score < 35 ? "var(--bad)" : score < 55 ? "var(--warn)" : score < 75 ? "var(--mid)" : "var(--good)");
+    const topicInfo = Object.fromEntries(TOPICS.map((x) => [x.id, x]));
+    body.innerHTML = `
+      <div class="history-summary">
+        <div class="stat"><b>${t.checks.toLocaleString()}</b><span>community checks</span></div>
+        <div class="stat"><b>${t.today.toLocaleString()}</b><span>checks in the last 24 h</span></div>
+        <div class="stat"><b>${pct}%</b><span>flagged suspicious or fake</span></div>
+        <div class="stat"><b>${t.hoaxes.toLocaleString()}</b><span>known hoaxes caught</span></div>
+      </div>
+      ${d.topics.length ? `<div class="trend-topics">${d.topics.map((x) => `<span class="topic-tag">${topicInfo[x.topic]?.icon || "🏷️"} ${esc(topicInfo[x.topic]?.label || x.topic)} · ${x.n}</span>`).join(" ")}</div>` : ""}
+      <div class="grid-2-even">
+        <div class="card"><div class="card-title"><h3>🔥 Most checked this week</h3><span class="sub">by ${d.minPeople}+ people</span></div>
+          ${d.trending.length ? d.trending.map((x, i) => `
+            <button class="trend-item" data-text="${esc(x.snippet)}">
+              <span class="trend-rank">${i + 1}</span>
+              <span class="mini-gauge" style="--v:${x.score};--tone:${toneVar(x.score)}"><span>${x.score}</span></span>
+              <span class="trend-text"><span>${esc(x.snippet)}</span><small>${x.hoax ? "🚨 known hoax · " : ""}${x.people} people · ${x.times} checks</small></span>
+            </button>`).join("") : `<p class="muted">Nothing trending yet. A claim appears here once ${d.minPeople} different people have checked it.</p>`}
+        </div>
+        <div class="card"><div class="card-title"><h3>🚩 Most reported</h3><span class="sub">community flags</span></div>
+          ${d.flagged.length ? d.flagged.map((x) => `
+            <button class="trend-item" data-text="${esc(x.snippet)}">
+              <span class="trend-rank">🚩</span>
+              <span class="trend-text"><span>${esc(x.snippet)}</span><small>${x.reports} reports · mostly “${esc(REASON_LABEL[x.reason] || x.reason)}”</small></span>
+            </button>`).join("") : `<p class="muted">No messages reported yet. Use 🚩 Report on any result to warn others.</p>`}
+        </div>
+      </div>`;
+  } catch (err) {
+    body.innerHTML = `<div class="empty"><span class="big">⚠️</span>${esc(err.message)}</div>`;
   }
 }
 
@@ -783,6 +947,13 @@ function init() {
   $("#inputImage").addEventListener("input", () => renderImageTools(false));
   $("#analyzeBtn").addEventListener("click", runAnalysis);
   $("#deepToggle").addEventListener("change", (e) => store.set("truthlens.deep", e.target.checked));
+  $("#contributeToggle").checked = store.get("truthlens.contribute", true);
+  $("#contributeToggle").addEventListener("change", (e) => { store.set("truthlens.contribute", e.target.checked); toast(e.target.checked ? "Thanks for helping the community 💜" : "Your scans won't be counted"); });
+  $("#trendingRefresh").addEventListener("click", renderTrending);
+  $("#trendingBody").addEventListener("click", (e) => {
+    const item = e.target.closest("[data-text]");
+    if (item) checkText(item.dataset.text);
+  });
 
   // quiz
   $$(".quiz-actions .btn").forEach((b) => b.addEventListener("click", (e) => answer(b.dataset.answer, e)));
@@ -823,7 +994,7 @@ function init() {
     const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
     if (e.key === "Escape" && !$("#modal").hidden) return closeModal();
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); location.hash !== "#analyze" && (location.hash = "analyze"); runAnalysis(); return; }
-    if (e.altKey && /^[1-4]$/.test(e.key)) { e.preventDefault(); location.hash = ["analyze", "quiz", "history", "toolkit"][e.key - 1]; return; }
+    if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); location.hash = (state.server.db ? VIEWS : VIEWS.filter((v) => v !== "trending"))[e.key - 1] || "analyze"; return; }
     if (typing) return;
     if (e.key === "/") { e.preventDefault(); location.hash = "analyze"; (state.mode === "url" ? $("#inputUrl") : $("#inputText")).focus(); }
     if (e.key === "?") showShortcuts();
@@ -842,7 +1013,7 @@ function showShortcuts() {
   openModal("⌨️ Keyboard shortcuts", `<dl class="shortcuts">
     <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Run a scan</dd>
     <dt><kbd>/</kbd></dt><dd>Jump to the input box</dd>
-    <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>4</kbd></dt><dd>Analyze · Quiz · History · Toolkit</dd>
+    <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>5</kbd></dt><dd>Switch section</dd>
     <dt><kbd>F</kbd> / <kbd>R</kbd></dt><dd>Quiz: answer Fake / Fact</dd>
     <dt><kbd>Enter</kbd></dt><dd>Quiz: next headline</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close dialogs</dd></dl>`);

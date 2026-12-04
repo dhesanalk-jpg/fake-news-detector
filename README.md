@@ -19,6 +19,12 @@ A dark-themed web app that checks headlines, social posts, forwarded messages, a
 - ✨ **AI Deep Verify** (optional): Gemini (free tier) or Claude searches the web live, rates each claim, writes out **the correct information**, and cites the best sources.
 - 📚 **Published fact-checks** (optional): live results from the Google Fact Check Tools API.
 
+### Community features (optional, need a database)
+- ⚡ **AI result cache**: if someone already verified the same text, the saved answer comes back instantly and uses no AI quota.
+- 🔗 **Shareable report links**: share a full result as `yoursite/#r=abc123`.
+- 🔥 **Trending page**: the most-checked claims this week, the most-reported messages, and community stats. A claim is only listed after several different people have checked it, so private messages never appear.
+- 🚩 **Community reports**: anyone can report a message as false, a scam, etc. Everyone who scans the same message then sees a warning.
+
 ### Features most detectors don't have
 - 🧘 **Calm Mode rewrite**: rewrites the text without the hype, so you can see whether it still convinces you.
 - 💬 **Reply kit**: a ready-to-send, kind correction for a friend, a family member or a group chat, with sources included. Has a one-tap WhatsApp share.
@@ -50,6 +56,7 @@ Detection works without any keys. To turn on the optional live features, copy `.
 | `GEMINI_API_KEY` | ✨ AI Deep Verify using Gemini with Google Search grounding. **Free tier**: get a key at https://aistudio.google.com → Get API key |
 | `GEMINI_MODEL` | Optional. The Gemini model to use (default `gemini-2.5-flash`). Change it if Google retires that model |
 | `ANTHROPIC_API_KEY` | ✨ AI Deep Verify using Claude Opus 5.5 with web search (paid). Get a key at https://platform.claude.com |
+| `DATABASE_URL` | Optional. PostgreSQL connection string (Neon on Vercel) for the community features |
 | `AI_PROVIDER` | Optional. `gemini` or `claude`, to choose when both keys are set (Gemini is used by default) |
 | `GOOGLE_FACTCHECK_API_KEY` | 📚 Published fact-check lookup ([Google Fact Check Tools API](https://developers.google.com/fact-check/tools/api)) |
 
@@ -65,12 +72,15 @@ The repo is ready for Vercel: `public/` is served as the static site, and `api/`
 2. Leave the build settings as they are (`vercel.json` sets them).
 3. Under **Environment Variables**, add `GEMINI_API_KEY`. You can also add `GEMINI_MODEL`, `ANTHROPIC_API_KEY`, `AI_PROVIDER` or `GOOGLE_FACTCHECK_API_KEY`.
 4. Click **Deploy**. After you change an environment variable, redeploy so the change takes effect.
+5. Optional, for the community features: in the Vercel project, open **Storage → Create Database → Neon (Serverless Postgres)**, pick the free plan and connect it to the project. Vercel adds `DATABASE_URL` for you. Redeploy, and the tables are created automatically on first use.
 
 ## Project structure
 
 ```
 server.js            Local Express server (static files + API)
 lib/core.js          Shared API logic: AI Deep Verify (Gemini or Claude) and fact-check lookup
+lib/db.js            Postgres connection + schema (auto-created)
+lib/community.js     Check log, trending, community reports, share links, AI cache
 api/*.js             Vercel serverless functions (wrap lib/core.js)
 vercel.json          Vercel settings
 public/index.html    App shell

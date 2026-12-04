@@ -4,7 +4,23 @@
   "buildCommand": "",
   "outputDirectory": "public",
   "functions": {
-    "api/verify.js": { "maxDuration": 60 },
-    "api/factcheck.js": { "maxDuration": 15 }
+    "api/verify.js": {
+      "maxDuration": 60
+    },
+    "api/factcheck.js": {
+      "maxDuration": 15
+    },
+    "api/checks.js": {
+      "maxDuration": 15
+    },
+    "api/flag.js": {
+      "maxDuration": 15
+    },
+    "api/trending.js": {
+      "maxDuration": 15
+    },
+    "api/report.js": {
+      "maxDuration": 15
+    }
   }
 }
